@@ -10,18 +10,22 @@ jobs:
       - run: pip install pytest && python -m pytest -q test/test_core.py test/test_checks.py test/test_cpp_equivalence.py
   fake-arm:
     runs-on: ubuntu-latest
-    container: ros:humble-ros-base
+    container: ros:${{ matrix.distro }}-ros-base
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, lyrical]
     steps:
       - uses: actions/checkout@v4
       - name: install deps
         shell: bash
         run: |
           apt-get update -qq
-          apt-get install -y -qq ros-humble-control-msgs ros-humble-controller-manager-msgs ros-humble-diagnostic-msgs python3-pytest python3-colcon-common-extensions build-essential cmake libtinyxml2-dev ros-humble-tinyxml2-vendor
+          apt-get install -y -qq ros-${{ matrix.distro }}-control-msgs ros-${{ matrix.distro }}-controller-manager-msgs ros-${{ matrix.distro }}-diagnostic-msgs python3-pytest python3-colcon-common-extensions build-essential cmake libtinyxml2-dev ros-${{ matrix.distro }}-tinyxml2-vendor
       - name: armdoc catches a stalled trajectory
         shell: bash
         run: |
-          source /opt/ros/humble/setup.bash
+          source /opt/ros/${{ matrix.distro }}/setup.bash
           export ROS_DOMAIN_ID=81 PYTHONPATH=$PWD:$PYTHONPATH
           python3 test/fake_arm.py --stall & sleep 2
           set +e
@@ -31,7 +35,7 @@ jobs:
       - name: armdoc names MoveIt problems
         shell: bash
         run: |
-          source /opt/ros/humble/setup.bash
+          source /opt/ros/${{ matrix.distro }}/setup.bash
           export ROS_DOMAIN_ID=82 PYTHONPATH=$PWD:$PYTHONPATH
           for mode in "--moveit --no-scene:NO_PLANNING_SCENE" "--moveit --plan-fail:MOVEIT_PLAN_FAILED"; do
             python3 test/fake_arm.py ${mode%%:*} & pid=$!; sleep 2
@@ -42,7 +46,7 @@ jobs:
       - name: the C++ node builds and agrees with the Python tool
         shell: bash
         run: |
-          source /opt/ros/humble/setup.bash
+          source /opt/ros/${{ matrix.distro }}/setup.bash
           mkdir -p /tmp/ws/src && ln -s $PWD/armdoc_cpp /tmp/ws/src/armdoc_cpp
           (cd /tmp/ws && colcon build --packages-select armdoc_cpp) && source /tmp/ws/install/setup.bash
           export ROS_DOMAIN_ID=83 PYTHONPATH=$PWD:$PYTHONPATH

@@ -14,7 +14,7 @@ ros2 launch armdoc armdoc.launch.py ns:=/ur3 moveit:=true   # live: a report eve
 docker run --rm armdoc                                      # no robot? try it on a fake arm (build it first, see below)
 ```
 
-**Install** into a ROS 2 workspace (Humble tested):
+**Install** into a ROS 2 workspace (Humble tested; the C++ package also builds in CI on Jazzy and Lyrical):
 
 ```bash
 cd ~/ros2_ws/src && git clone https://github.com/darshmenon/armdoc.git

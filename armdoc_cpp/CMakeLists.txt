@@ -16,7 +16,7 @@ find_package(TinyXML2 REQUIRED)
 
 add_executable(armdoc_fast src/armdoc_fast_node.cpp)
 target_include_directories(armdoc_fast PRIVATE include)
-ament_target_dependencies(armdoc_fast rclcpp sensor_msgs std_msgs controller_manager_msgs)
+target_link_libraries(armdoc_fast rclcpp::rclcpp ${sensor_msgs_TARGETS} ${std_msgs_TARGETS} ${controller_manager_msgs_TARGETS})
 target_link_libraries(armdoc_fast tinyxml2::tinyxml2)
 
 add_executable(armdoc_core_cli src/core_cli.cpp)

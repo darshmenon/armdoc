@@ -58,7 +58,11 @@ jobs:
           [ "$code" = 1 ] && grep -q "JOINT_STATES_" /tmp/cpp2.txt
   jazzy-cpp:
     runs-on: ubuntu-latest
-    container: ros:jazzy-ros-base
+    container: ros:${{ matrix.distro }}-ros-base
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [jazzy, lyrical]
     steps:
       - uses: actions/checkout@v4
       - name: install deps
@@ -66,12 +70,12 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq python3-colcon-common-extensions build-essential cmake libtinyxml2-dev \
-            ros-jazzy-tinyxml2-vendor ros-jazzy-controller-manager-msgs ros-jazzy-control-msgs \
-            ros-jazzy-diagnostic-msgs python3-pytest
-      - name: armdoc_cpp builds on Jazzy and agrees with the Python core
+            ros-${{ matrix.distro }}-tinyxml2-vendor ros-${{ matrix.distro }}-controller-manager-msgs ros-${{ matrix.distro }}-control-msgs \
+            ros-${{ matrix.distro }}-diagnostic-msgs python3-pytest
+      - name: armdoc_cpp builds on ${{ matrix.distro }} and agrees with the Python core
         shell: bash
         run: |
-          source /opt/ros/jazzy/setup.bash
+          source /opt/ros/${{ matrix.distro }}/setup.bash
           mkdir -p /tmp/ws/src && ln -s $PWD/armdoc_cpp /tmp/ws/src/armdoc_cpp
           (cd /tmp/ws && colcon build --packages-select armdoc_cpp) && source /tmp/ws/install/setup.bash
           export PYTHONPATH=$PWD:$PYTHONPATH ROS_DOMAIN_ID=84

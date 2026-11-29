@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.6.3
+- README adds a quickstart and a comparison. No code changes.
+
 ## 0.6.2
 - The PyPI page now shows the README. No code changes.
 

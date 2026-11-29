@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.6.2
+- The PyPI page now shows the README. No code changes.
+
 ## 0.6.1
 - Releases publish to PyPI. CI tests the Python tool on ROS 2 Lyrical.
 

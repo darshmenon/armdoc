@@ -25,7 +25,7 @@ Or with pip (the launch file example above needs the colcon build):
 
 ```bash
 # ROS 2 sourced; if you use a venv, create it with --system-site-packages
-pip install git+https://github.com/darshmenon/armdoc
+pip install armdoc      # latest main instead: pip install git+https://github.com/darshmenon/armdoc
 armdoc --help
 ```
 

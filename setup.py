@@ -15,7 +15,7 @@ _readme = re.sub(r'((?<!!)\[[^\]]*\]\()(?!https?:|#|mailto:)', rf'\1{_url}/blob/
 
 setup(
     name=package_name,
-    version='0.6.3',
+    version='0.6.4',
     packages=[package_name],
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),

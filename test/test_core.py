@@ -237,3 +237,66 @@ def test_every_log_code_has_a_hint():
     from armdoc.core import LOG_PATTERNS
     for _, code in LOG_PATTERNS:
         assert HINTS.get(code), code
+
+
+# ---- continuous joints and the +pi / -pi wrap -----------------------------------------------------
+
+def run_goal(position, joint="j2", s=None, seconds=12.0, hz=10):
+    """Feed `position(t)` for one joint while a goal is active; return the codes at the last sample."""
+    s = s or state()
+    s.goal_active_since = 0.0
+    for i in range(int(seconds * hz) + 1):
+        t = i / hz
+        feed_joints(s, t, [joint], [position(t)], [0.0], [0.0])
+    return codes(evaluate(s, t, Config(grace=1000, noise_rad=100.0)))
+
+
+def wrapped(x):
+    return math.remainder(x, 2 * math.pi)
+
+
+def flip(t):
+    """A still joint at the wrap point: the reading alternates between +3.1415 and -3.1415."""
+    return 3.1415 if round(t * 10) % 3 == 0 else -3.1415
+
+
+def test_wrap_flip_on_a_still_continuous_joint_does_not_hide_a_stall():
+    for phase in (0.0, 0.1, 0.2):                       # whichever side of the wrap the window starts and ends on
+        assert "TRAJ_STALLED" in run_goal(lambda t: flip(t + phase)), phase
+
+
+def test_real_motion_across_the_wrap_is_not_a_stall():
+    for rate in (0.05, -0.05):
+        start = math.pi - rate * 9.5                    # crosses the wrap inside the stall window
+        assert "TRAJ_STALLED" not in run_goal(lambda t: wrapped(start + rate * t)), rate
+
+
+def test_a_whole_turn_inside_the_stall_window_is_not_a_stall():
+    rate = 2 * math.pi / Config().stall_time            # first and last pose in the window are the same
+    assert "TRAJ_STALLED" not in run_goal(lambda t: rate * t)             # unbounded reading
+    assert "TRAJ_STALLED" not in run_goal(lambda t: wrapped(rate * t))    # wrapped reading
+
+
+def test_nan_and_inf_on_a_continuous_joint_do_not_crash_the_stall_check():
+    for bad in (math.nan, math.inf):
+        out = run_goal(lambda t: bad if round(t * 10) % 7 == 3 else flip(t))
+        assert "TRAJ_STALLED" in out, bad
+
+
+def test_limited_and_unknown_joints_keep_raw_differences():
+    ends = lambda t: 3.1415 if t < 9.0 else -3.1415                       # first and last sample differ
+    assert "TRAJ_STALLED" not in run_goal(ends, joint="j1")               # limited: a 6.28 rad change is real motion
+    assert "TRAJ_STALLED" not in run_goal(ends, s=State(t0=0.0))          # no URDF: type unknown, left as it was
+    assert "TRAJ_STALLED" in run_goal(lambda t: 0.1, joint="j1")
+
+
+def test_continuous_joint_without_a_limit_element_is_known():
+    urdf = """<robot name="r"><link name="a"/><link name="b"/>
+<joint name="w" type="continuous"><parent link="a"/><child link="b"/></joint>
+<joint name="r" type="revolute"><parent link="a"/><child link="b"/></joint>
+<ros2_control name="c" type="system"><joint name="w"><command_interface name="position"/></joint></ros2_control></robot>"""
+    limits = parse_limits(urdf)
+    assert limits == {"w": dict(lower=None, upper=None, velocity=None, effort=None, continuous=True)}
+    s = State(t0=0.0)
+    s.limits = limits
+    assert "TRAJ_STALLED" in run_goal(flip, joint="w", s=s)

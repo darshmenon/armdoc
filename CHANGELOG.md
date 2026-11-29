@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Fix: on continuous joints, a reading that flips between +pi and -pi no longer counts as motion, so it cannot hide `TRAJ_STALLED` or raise `NOISY_JOINTS`. The stall check sums angle-wrapped steps between samples (a full turn still counts as motion) and the noise estimate unwraps each group of five samples, in Python and in `armdoc_cpp`. Only joints the URDF declares `continuous` are wrapped, now including ones without a `<limit>` element; limited joints, and all joints when no URDF has been received, are compared as before. Regression tests and wrap scenarios in the Python-vs-C++ equivalence test added.
+- Fix: `NOISY_JOINTS` no longer fires on a healthy moving arm when `/joint_states` messages are dropped. The noise estimate assumes evenly spaced samples, so a dropped message looked like a jump; groups of five samples that span a gap above 1.5x the median interval are now skipped (the too-few-groups guard is unchanged). Regression tests added (clean moving stream with drops stays quiet, noisy stream with drops still alarms). Same fix in `armdoc_cpp` (`estimate_noise`), with drop scenarios added to the Python-vs-C++ equivalence test.
 
 ## 0.6.3
 - README adds a quickstart and a comparison. No code changes.

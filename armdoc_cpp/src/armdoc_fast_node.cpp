@@ -24,13 +24,15 @@ static void parse_limits(const std::string & urdf, armdoc::State & s) {
   for (auto * j = robot->FirstChildElement("joint"); j; j = j->NextSiblingElement("joint")) {
     const char * type = j->Attribute("type");
     auto * lim = j->FirstChildElement("limit");
-    if (!lim || !type || !std::strcmp(type, "fixed") || !std::strcmp(type, "floating") || !std::strcmp(type, "planar")) continue;
+    if (!type || !std::strcmp(type, "fixed") || !std::strcmp(type, "floating") || !std::strcmp(type, "planar")) continue;
+    const bool continuous = !std::strcmp(type, "continuous");
+    if (!lim && !continuous) continue;           // a continuous joint is kept without <limit>: its readings get angle-wrapped
     auto g = [&](const char * k) -> std::optional<double> {
-      const char * v = lim->Attribute(k);
+      const char * v = lim ? lim->Attribute(k) : nullptr;
       if (!v || !*v) return std::nullopt;
       return std::atof(v);
     };
-    s.limits[j->Attribute("name")] = armdoc::Limit{g("lower"), g("upper"), g("velocity"), g("effort"), !std::strcmp(type, "continuous")};
+    s.limits[j->Attribute("name")] = armdoc::Limit{g("lower"), g("upper"), g("velocity"), g("effort"), continuous};
   }
 }
 

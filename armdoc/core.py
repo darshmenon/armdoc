@@ -102,7 +102,8 @@ class State:
 
 
 def parse_limits(urdf_xml):
-    """Joint limits from a URDF string: {joint: {lower, upper, velocity, effort}} for non-fixed joints."""
+    """Joint limits from a URDF string: {joint: {lower, upper, velocity, effort, continuous}} for joints with a <limit>,
+    plus continuous joints without one (their values are None), so that their readings can be angle-wrapped."""
     out = {}
     try:
         root = ET.fromstring(urdf_xml)
@@ -110,9 +111,9 @@ def parse_limits(urdf_xml):
         return out
     for j in root.iter("joint"):
         lim = j.find("limit")
-        if j.get("type") in ("fixed", "floating", "planar") or lim is None:
+        if j.get("type") in ("fixed", "floating", "planar") or (lim is None and j.get("type") != "continuous"):
             continue
-        g = lambda k: float(lim.get(k)) if lim.get(k) not in (None, "") else None
+        g = lambda k: float(lim.get(k)) if lim is not None and lim.get(k) not in (None, "") else None
         out[j.get("name")] = dict(lower=g("lower"), upper=g("upper"), velocity=g("velocity"), effort=g("effort"),
                                   continuous=j.get("type") == "continuous")
     return out
@@ -138,42 +139,71 @@ def feed_joints(s, now, names, pos, vel, eff, lag=None):
     s.pos_hist.append((now, {n: s.joints[n][0] for n in names}))
 
 
+def is_continuous(s, name):
+    """True only when the URDF says the joint is continuous. A joint of unknown type is treated as limited."""
+    return bool(s.limits.get(name, {}).get("continuous"))
+
+
+def angle_step(a, b):
+    """Shortest signed angle from a to b (rad), for readings that may jump by whole turns."""
+    return math.remainder(b - a, 2 * math.pi)
+
+
 def _moved(s, now, window):
-    """Largest joint displacement over the last `window` seconds."""
-    old = None
-    for t, p in s.pos_hist:
-        if t >= now - window:
-            old = p
-            break
-    if old is None or not s.pos_hist:
+    """Largest joint displacement over the last `window` seconds.
+
+    On continuous joints the angle-wrapped steps between samples are summed, so a reading that flips between +pi and -pi
+    is not motion, while a full turn still is (comparing only the two end poses would miss it).
+    """
+    win = [p for t, p in s.pos_hist if t >= now - window]
+    if not win:
         return None
-    cur = s.pos_hist[-1][1]
-    return max((abs(cur[n] - old[n]) for n in cur if n in old), default=0.0)
+    old, cur = win[0], s.pos_hist[-1][1]
+
+    def displacement(n):
+        if not (is_continuous(s, n) and math.isfinite(old[n]) and math.isfinite(cur[n])):
+            return abs(cur[n] - old[n])
+        xs = [p[n] for p in win if n in p and math.isfinite(p[n])]
+        return abs(sum(angle_step(a, b) for a, b in zip(xs, xs[1:])))
+
+    return max((displacement(n) for n in cur if n in old), default=0.0)
 
 
 def estimate_noise(s, now, c, joints=None):
     """Per-joint position noise (rad, one sigma) from the fourth difference over the last `noise_window` seconds.
 
     For white noise of sigma e the fourth difference (1, -4, 6, -4, 1) has variance 70 e^2, while smooth motion (even a
-    fast acceleration) cancels out of it, so this separates jitter from movement. Samples are treated as evenly spaced.
+    fast acceleration) cancels out of it, so this separates jitter from movement.
+    Samples are treated as evenly spaced, so groups of five that contain a gap (a dropped message: one interval above
+    1.5x the median) are skipped, since a drop otherwise looks like a jump in a moving joint. On continuous joints each
+    group is unwrapped first, so a reading that crosses +pi / -pi is not a jump either.
     Returns {} when there are too few samples or the stream is too slow (`noise_max_dt`).
     """
     win = [(t, p) for t, p in s.pos_hist if t >= now - c.noise_window]
     if len(win) < max(c.noise_min_samples, 6):
         return {}
-    dts = sorted(win[i + 1][0] - win[i][0] for i in range(len(win) - 1))
+    gaps = [win[i + 1][0] - win[i][0] for i in range(len(win) - 1)]
+    dts = sorted(gaps)
     if not dts or dts[len(dts) // 2] > c.noise_max_dt:
         return {}
+    max_gap = 1.5 * dts[len(dts) // 2]
     out = {}
     for n in win[-1][1]:
         if joints is not None and n not in joints:
             continue
         xs = [p.get(n, math.nan) for _, p in win]
+        wrap = is_continuous(s, n)
         acc, k = 0.0, 0
         for i in range(len(xs) - 4):
-            a, b, d, e, g = xs[i:i + 5]
-            if not all(math.isfinite(v) for v in (a, b, d, e, g)):
+            if max(gaps[i:i + 4]) > max_gap:
                 continue
+            group = xs[i:i + 5]
+            if not all(math.isfinite(v) for v in group):
+                continue
+            if wrap:
+                for j in range(1, 5):
+                    group[j] = group[j - 1] + angle_step(group[j - 1], group[j])
+            a, b, d, e, g = group
             h = a - 4 * b + 6 * d - 4 * e + g
             acc += h * h
             k += 1

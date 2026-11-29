@@ -52,8 +52,13 @@ def scenario(seed, kind):
         pos = [x + 0.3 * math.sin(t * (i + 1)) for i, x in enumerate(q)]
         vel = [0.3 * (i + 1) * math.cos(t * (i + 1)) for i in range(6)]
         eff = [rnd.uniform(-5, 5) for _ in NAMES]
-        if kind == "noisy":
+        if kind in ("noisy", "noisydrops"):
             pos = [x + rnd.gauss(0, 0.01) for x in pos]
+        if kind in ("wrap", "noisywrap"):          # continuous j5 flickers across +pi / -pi
+            jitter = rnd.gauss(0, 0.01) if kind == "noisywrap" else 0.0
+            pos[5] = math.remainder(math.pi + (1e-4 if step % 3 else -1e-4) + jitter, 2 * math.pi)
+        if kind == "limitedwrap":                  # the same flicker on limited j0 stays a raw jump
+            pos[0] = 2.9 if step % 3 else -2.9
         if kind == "limits":
             pos[0] = 3.2 if step > 100 else 2.99
             pos[1] = -2.99
@@ -65,8 +70,10 @@ def scenario(seed, kind):
         lag = None
         if kind == "lag":
             lag = 0.8 + rnd.uniform(0, 0.1)
-        elif kind in ("healthy", "noisy"):
+        elif kind in ("healthy", "noisy", "drops", "noisydrops"):
             lag = rnd.uniform(0.0, 0.02)
+        if kind in ("drops", "noisydrops") and step % 37 == 5:
+            continue                       # a lost message: the clock advances but nothing is fed
         core.feed_joints(s, t, NAMES, pos, vel, eff, lag)
         lines.append(f"S {t!r} {'-' if lag is None else repr(lag)} 6 " +
                      " ".join(f"{n} {a!r} {b!r} {e!r}" for n, a, b, e in zip(NAMES, pos, vel, eff)))
@@ -88,7 +95,8 @@ def run_cli(cli, text, tmp_path):
     return groups
 
 
-@pytest.mark.parametrize("kind", ["healthy", "noisy", "limits", "nan", "effort", "lag", "stale", "subset", "slow"])
+@pytest.mark.parametrize("kind", ["healthy", "noisy", "limits", "nan", "effort", "lag", "stale", "subset", "slow", "drops", "noisydrops",
+                                  "wrap", "noisywrap", "limitedwrap"])
 @pytest.mark.parametrize("seed", [1, 2])
 def test_same_findings_as_python(cli, tmp_path, kind, seed):
     text, py = scenario(seed, kind)
@@ -107,6 +115,22 @@ def test_scenarios_actually_exercise_the_checks(cli, tmp_path):
         seen |= {x.code for fl in py for x in fl}
     assert {"NOISY_JOINTS", "LIMIT_POS", "NEAR_LIMIT", "LIMIT_VEL", "JOINT_NAN", "EFFORT_SAT", "STREAM_LAG",
             "JOINT_STATES_STALE"} <= seen
+
+
+def test_drop_scenarios_exercise_the_gap_rule(cli, tmp_path):
+    for kind, want in (("drops", False), ("noisydrops", True)):
+        text, py = scenario(1, kind)
+        assert any(x.code == "NOISY_JOINTS" for fl in py for x in fl) is want, kind
+        cpp = run_cli(cli, text, tmp_path)
+        assert any("NOISY_JOINTS" in f for g in cpp for f in g) is want, kind
+
+
+def test_wrap_scenarios_exercise_the_wrap_rule(cli, tmp_path):
+    for kind, want in (("wrap", False), ("noisywrap", True), ("limitedwrap", True)):
+        text, py = scenario(1, kind)
+        assert any(x.code == "NOISY_JOINTS" for fl in py for x in fl) is want, kind
+        cpp = run_cli(cli, text, tmp_path)
+        assert any("NOISY_JOINTS" in f for g in cpp for f in g) is want, kind
 
 
 def test_is_arm_controller_matches_python(cli, tmp_path):

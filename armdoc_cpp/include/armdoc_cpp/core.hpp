@@ -85,27 +85,37 @@ inline void feed_joints(State & s, double now, const std::vector<std::string> & 
 }
 
 // Per-joint position noise (one sigma, rad) from the fourth difference over the last noise_window seconds.
+// Groups of five samples that contain a gap above 1.5x the median interval (a dropped message) are skipped.
+// On continuous joints each group is unwrapped first, so a reading that crosses +pi / -pi is not a jump either.
 inline std::map<std::string, double> estimate_noise(const State & s, double now, const Config & c) {
   std::vector<const Sample *> win;
   for (auto & p : s.pos_hist)
     if (p.t >= now - c.noise_window) win.push_back(&p);
   std::map<std::string, double> out;
   if ((int)win.size() < std::max(c.noise_min_samples, 6)) return out;
-  std::vector<double> dts;
-  for (size_t i = 0; i + 1 < win.size(); ++i) dts.push_back(win[i + 1]->t - win[i]->t);
+  std::vector<double> gaps, dts;
+  for (size_t i = 0; i + 1 < win.size(); ++i) gaps.push_back(win[i + 1]->t - win[i]->t);
+  dts = gaps;
   std::sort(dts.begin(), dts.end());
   if (dts.empty() || dts[dts.size() / 2] > c.noise_max_dt) return out;
+  const double max_gap = 1.5 * dts[dts.size() / 2];
   const Sample & last = *win.back();
   for (size_t k = 0; k < last.pos.size(); ++k) {
     const std::string & n = s.names[k];
     if (s.arm_joints && !s.arm_joints->count(n)) continue;
     std::vector<double> xs;
     for (auto * p : win) xs.push_back(k < p->pos.size() ? p->pos[k] : NaN);
+    auto lim = s.limits.find(n);
+    const bool wrap = lim != s.limits.end() && lim->second.continuous;   // unknown joint type: treated as limited
     double acc = 0;
     int cnt = 0;
     for (size_t i = 0; i + 4 < xs.size(); ++i) {
-      double a = xs[i], b = xs[i + 1], d = xs[i + 2], e = xs[i + 3], g = xs[i + 4];
-      if (!(std::isfinite(a) && std::isfinite(b) && std::isfinite(d) && std::isfinite(e) && std::isfinite(g))) continue;
+      if (*std::max_element(gaps.begin() + i, gaps.begin() + i + 4) > max_gap) continue;
+      std::array<double, 5> x{xs[i], xs[i + 1], xs[i + 2], xs[i + 3], xs[i + 4]};
+      if (!std::all_of(x.begin(), x.end(), [](double v) { return std::isfinite(v); })) continue;
+      if (wrap)
+        for (int j = 1; j < 5; ++j) x[j] = x[j - 1] + std::remainder(x[j] - x[j - 1], 2 * 3.14159265358979323846);
+      const double a = x[0], b = x[1], d = x[2], e = x[3], g = x[4];
       double h = a - 4 * b + 6 * d - 4 * e + g;
       acc += h * h;
       ++cnt;

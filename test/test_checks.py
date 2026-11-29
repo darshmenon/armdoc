@@ -40,6 +40,42 @@ def test_noisy_joints_fires_only_when_noisy():
     assert "NOISY_JOINTS" not in codes(evaluate(s, now, Config(grace=1000, noise_rad=0.1)))    # configurable
 
 
+def stream_with_drops(s, seconds, drop_every, hz=50, sigma=0.0, joint_hz=0.5, seed=1):
+    """Like stream() but loses every `drop_every`-th message (the timestamps keep their gap)."""
+    rng = random.Random(seed)
+    last = 0.0
+    for k in range(int(seconds * hz)):
+        t = k / hz
+        pos = [math.sin(2 * math.pi * joint_hz * t + i) + rng.gauss(0.0, sigma) for i in range(3)]
+        if k % drop_every == drop_every - 1:
+            continue
+        feed_joints(s, t, ["j0", "j1", "j2"], pos, [0.0] * 3, [0.0] * 3)
+        last = t
+    return last
+
+
+def test_dropped_messages_on_a_clean_moving_stream_are_not_noise():
+    for joint_hz in (0.5, 2.0):
+        s = State(t0=0.0)
+        now = stream_with_drops(s, 3.0, drop_every=40, joint_hz=joint_hz)    # a few drops per window
+        assert max(estimate_noise(s, now, Config()).values(), default=0.0) < 1e-3
+        assert "NOISY_JOINTS" not in codes(evaluate(s, now, Config(grace=1000)))
+
+
+def test_noisy_stream_with_drops_is_still_noisy():
+    s = State(t0=0.0)
+    now = stream_with_drops(s, 3.0, drop_every=40, sigma=0.02)
+    est = estimate_noise(s, now, Config())
+    assert all(0.012 < v < 0.03 for v in est.values()), est
+    assert "NOISY_JOINTS" in codes(evaluate(s, now, Config(grace=1000)))
+
+
+def test_too_many_drops_leave_too_few_groups_and_no_estimate():
+    s = State(t0=0.0)
+    now = stream_with_drops(s, 3.0, drop_every=3, sigma=0.05)      # every third message lost: no regular 5-groups
+    assert estimate_noise(s, now, Config()) == {}
+
+
 def test_noise_check_skips_slow_streams_and_short_history():
     s = State(t0=0.0)
     now = stream(s, 30.0, hz=5, sigma=0.02)                     # 5 Hz: too coarse to separate noise from motion
@@ -154,3 +190,35 @@ def test_gripper_at_its_closed_limit_is_not_flagged_before_arm_joints_are_known(
     out = evaluate(s, 9.0, Config(grace=1))
     msgs = [x.msg for x in out if x.code == "NEAR_LIMIT"]
     assert any("shoulder_pan_joint" in m for m in msgs) and not any("gripper_joint" in m for m in msgs)
+
+
+def stream_across_wrap(s, continuous, position, sigma=0.0, hz=50, seconds=3.0, seed=1):
+    """Feed one joint whose reading is wrapped into [-pi, pi]; return the last time fed."""
+    rng = random.Random(seed)
+    s.limits = {"j0": dict(lower=-math.pi, upper=math.pi, velocity=None, effort=None, continuous=continuous)}
+    for k in range(int(seconds * hz)):
+        t = k / hz
+        p = math.remainder(position(k, t) + rng.gauss(0.0, sigma), 2 * math.pi)
+        feed_joints(s, t, ["j0"], [p], [0.0], [0.0])
+    return t
+
+
+def test_wrap_flips_on_a_continuous_joint_are_not_noise():
+    for position in (lambda k, t: 3.1415 if k % 3 == 0 else -3.1415,       # still, flickering across the wrap
+                     lambda k, t: math.pi + 0.5 * (t - 2.5)):              # moving through the wrap
+        s = State(t0=0.0)
+        now = stream_across_wrap(s, True, position)
+        assert estimate_noise(s, now, Config())["j0"] < 1e-3
+        assert "NOISY_JOINTS" not in codes(evaluate(s, now, Config(grace=1000)))
+
+
+def test_noisy_continuous_joint_at_the_wrap_is_still_noisy():
+    s = State(t0=0.0)
+    now = stream_across_wrap(s, True, lambda k, t: math.pi, sigma=0.02)
+    assert 0.012 < estimate_noise(s, now, Config())["j0"] < 0.03
+
+
+def test_noise_estimate_keeps_raw_differences_on_a_limited_joint():
+    s = State(t0=0.0)
+    now = stream_across_wrap(s, False, lambda k, t: 3.1415 if k % 3 == 0 else -3.1415)
+    assert estimate_noise(s, now, Config())["j0"] > 1.0

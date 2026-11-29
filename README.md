@@ -19,16 +19,6 @@ armdoc --once 10                               # add --moveit to check move_grou
 
 It only reads from the running system. Exit code 1 means it found an error.
 
-## How it compares
-
-| Tool | Use it when |
-|---|---|
-| **armdoc** | a ros2_control / MoveIt 2 arm is not moving and you want a likely cause, with no code changes |
-| [`ros2 control` CLI](https://github.com/ros-controls/ros2_control) | you want to list or switch controllers and hardware interfaces yourself |
-| [ros/diagnostics](https://github.com/ros/diagnostics) | your own nodes report their health on `/diagnostics` and you want it collected |
-| [ros2_medkit](https://github.com/selfpatch/ros2_medkit) | you want a diagnostics REST API with tracked faults, history and rosbag snapshots |
-armdoc is a small command-line check, tested mostly in simulation and on fake arms. It keeps no fault history, and a report with no errors does not prove the arm is healthy. It publishes to `/diagnostics` only with `--diagnostics`.
-
 ## Quick start
 
 ```bash

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.6.1
+- Releases publish to PyPI. CI tests the Python tool on ROS 2 Lyrical.
+
 ## 0.6.0
 - Builds in CI on ROS 2 Lyrical (C++ package: equivalence tests and a fake-graph check; the Python package is not CI-tested on Lyrical, and nothing has run against a live robot or sim there).
 - Fix: the C++ package links targets directly, because Lyrical no longer has `ament_target_dependencies`.

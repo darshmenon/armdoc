@@ -115,3 +115,13 @@ def test_never_active_controller_is_not_a_fault():
     samples = [(0, [], {"arm": "active", "spare": "inactive"}), (1, [], {"arm": "inactive", "spare": "inactive"}),
                (2, [], {"arm": "active", "spare": "inactive"})]
     assert [(c["name"], c["start"], c["end"]) for c in ctrl_spans(samples, 3)] == [("arm", 1, 2)]
+
+
+def test_load_skips_records_that_are_not_objects_or_lack_fields(tmp_path):
+    from armdoc import report
+    p = tmp_path / "r.jsonl"
+    p.write_text('5\n[1]\n"x"\n{"type":"joints","t":0}\n{"type":"joints","pos":{"a":1}}\n'
+                 '{"type":"joints","t":"1","pos":{"a":1}}\n{"type":"findings","t":1,"findings":[{"code":"X"}]}\n'
+                 '{"type":"joints","t":1,"pos":{"a":0.1}}\n')
+    d = report.load(str(p))
+    assert d["joints"] == [(1, {"a": 0.1})] and d["samples"] == []

@@ -27,16 +27,21 @@ def load(path):
                 r = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(r, dict):
+                continue
             k = r.get("type")
+            t = r.get("t")
+            numeric = isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)
             if k == "meta":
                 meta = r
                 limits.update(r.get("limits") or {})
             elif k == "limits":
                 limits.update(r.get("limits") or {})
-            elif k == "joints":
-                joints.append((r["t"], r["pos"]))
-            elif k == "findings":
-                samples.append((r["t"], r.get("findings", []), r.get("ctrl", {})))
+            elif k == "joints" and numeric and isinstance(r.get("pos"), dict):
+                joints.append((t, r["pos"]))
+            elif k == "findings" and numeric and isinstance(r.get("findings", []), list) \
+                    and all(isinstance(f, dict) and {"code", "level", "msg"} <= f.keys() for f in r.get("findings", [])):
+                samples.append((t, r.get("findings", []), r.get("ctrl", {})))
     names = []
     for _t, p in joints:
         for n in p:

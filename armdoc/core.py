@@ -101,6 +101,15 @@ class State:
     moveit_ctrl_names: list = None                    # controller_names move_group was configured with (None = unknown)
 
 
+def _num(v):
+    """A finite float from a URDF attribute, None when it is missing or not a number (e.g. an unexpanded xacro ${...})."""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
 def parse_limits(urdf_xml):
     """Joint limits from a URDF string: {joint: {lower, upper, velocity, effort, continuous}} for joints with a <limit>,
     plus continuous joints without one (their values are None), so that their readings can be angle-wrapped."""
@@ -113,7 +122,7 @@ def parse_limits(urdf_xml):
         lim = j.find("limit")
         if j.get("type") in ("fixed", "floating", "planar") or (lim is None and j.get("type") != "continuous"):
             continue
-        g = lambda k: float(lim.get(k)) if lim is not None and lim.get(k) not in (None, "") else None
+        g = lambda k: _num(lim.get(k)) if lim is not None else None
         out[j.get("name")] = dict(lower=g("lower"), upper=g("upper"), velocity=g("velocity"), effort=g("effort"),
                                   continuous=j.get("type") == "continuous")
     return out

@@ -300,3 +300,10 @@ def test_continuous_joint_without_a_limit_element_is_known():
     s = State(t0=0.0)
     s.limits = limits
     assert "TRAJ_STALLED" in run_goal(flip, joint="w", s=s)
+
+
+def test_parse_limits_ignores_non_numeric_attributes():
+    from armdoc.core import parse_limits
+    urdf = '<robot><joint name="a" type="revolute"><limit lower="${-pi}" upper="1" velocity="2" effort=""/></joint></robot>'
+    lim = parse_limits(urdf)["a"]
+    assert lim["lower"] is None and lim["upper"] == 1.0 and lim["velocity"] == 2.0 and lim["effort"] is None

@@ -124,7 +124,6 @@ class ArmDoc(Node):
         self.s.track[name] = (self.now(), err)
 
     def poll(self):
-        now = self.now()
         if self.pending is not None and self.pending.done():
             try:
                 res = self.pending.result()

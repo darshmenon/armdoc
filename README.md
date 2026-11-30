@@ -2,22 +2,29 @@
 
 [![CI](https://github.com/darshmenon/armdoc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/darshmenon/armdoc/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/darshmenon/armdoc)](https://github.com/darshmenon/armdoc/releases) [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE) ![ROS 2](https://img.shields.io/badge/ROS_2-Humble-blue)
 
-**Why isn't my arm moving?** Attach to a running ros2_control / MoveIt 2 arm and get a one-line cause. Read-only: it subscribes to topics and lists controllers, and never publishes or changes anything.
+**Use it when** your robot arm is not moving, or moves wrongly, under ros2_control (the ROS 2 layer that drives the joints) or MoveIt 2 (the motion planner).
 
-Part of [ros2-doctor-tools](https://github.com/darshmenon/ros2-doctor-tools), an index of my ROS 2 diagnosis, fault injection and evaluation tools.
+**What it does:** run it next to the running arm or sim. It checks the controllers, the joint data, the joint limits and stuck motions. It never commands the arm: it listens to topics and lists the controllers. The only thing it can publish is an optional status report (`--diagnostics`).
 
-## Try it in 30 seconds
+**What you get back:** a list of findings, each with a code, pointing at the likely cause:
 
-With your robot or sim running, in a terminal:
-
-```bash
-source /opt/ros/$ROS_DISTRO/setup.bash          # or your distro's path
-python3 -m venv --system-site-packages ~/doctor-venv && source ~/doctor-venv/bin/activate
-pip install armdoc
-armdoc --once 10                               # add --moveit to check move_group, --ns /name for a namespace
+```
+ERROR [CTRL_INACTIVE] controller arm_controller (joint_trajectory_controller/JointTrajectoryController) is inactive, not active
+ERROR [TRAJ_STALLED] a trajectory goal has been active for 10s but the joints moved 0.0000 rad
 ```
 
-It only reads from the running system. Exit code 1 means it found an error.
+**First command,** with your arm or sim running (more in [Quick start](#quick-start)):
+
+```bash
+source /opt/ros/humble/setup.bash               # use your distro
+/usr/bin/python3 -m venv --system-site-packages ~/doctor-venv && source ~/doctor-venv/bin/activate
+pip install armdoc
+armdoc --once 10 --hints                        # add --moveit to check move_group, --ns /name for a namespace
+```
+
+Use the Python interpreter that ROS's Python library (`rclpy`) was built for, usually `/usr/bin/python3`, not one from conda, pyenv or a similar tool. Exit code 1 means it found an error.
+
+Part of [ros2-doctor-tools](https://github.com/darshmenon/ros2-doctor-tools), an index of my ROS 2 diagnosis, fault injection and evaluation tools.
 
 ## Quick start
 
@@ -37,7 +44,7 @@ cd .. && colcon build --packages-select armdoc && source install/setup.bash
 Or with pip (the launch file example above needs the colcon build):
 
 ```bash
-# ROS 2 sourced; if you use a venv, create it with --system-site-packages
+# ROS 2 sourced; if you use a venv, create it with /usr/bin/python3 and --system-site-packages
 pip install armdoc      # latest main instead: pip install git+https://github.com/darshmenon/armdoc
 armdoc --help
 ```
@@ -60,11 +67,6 @@ ros2 run armdoc armdoc --once 10            # watch 10 s, print one report, exit
 ros2 run armdoc armdoc --diagnostics        # also publish findings to /diagnostics (opt-in, see below)
 ```
 
-```
-ERROR [CTRL_INACTIVE] controller arm_controller (joint_trajectory_controller/JointTrajectoryController) is inactive, not active
-ERROR [TRAJ_STALLED] a trajectory goal has been active for 10s but the joints moved 0.0000 rad
-```
-
 ![armdoc on a UR3 in Gazebo](docs/ur3_gazebo.png)
 
 *Real output from a UR3 in Gazebo: healthy, then the arm controller deactivated, then the sim paused while armdoc was attached. Source: `docs/ur3_gazebo_demo.txt`, `docs/make_screenshot.py`.*
@@ -81,6 +83,8 @@ ERROR [TRAJ_STALLED] a trajectory goal has been active for 10s but the joints mo
 | `NO_CONTROLLER_MANAGER` | warn | `list_controllers` does not answer |
 | `CTRL_INACTIVE` / `NO_ACTIVE_ARM_CTRL` | error | an arm controller is not active, or none is |
 | `NO_MOVE_GROUP` | error | `--moveit` and no `move_group` node |
+| `NO_TRAJ_ACTION` | error | a joint trajectory controller is active but its `follow_joint_trajectory` action server is not there (MoveIt: "Action client not connected") |
+| `MOVEIT_CTRL_MISMATCH` | error | `--moveit` and `move_group` is configured for a controller that ros2_control does not have |
 | `NO_PLANNING_SCENE` | warn | `--moveit`, `move_group` is up, but nothing publishes `/monitored_planning_scene` and `/get_planning_scene` is not served |
 | `MOVEIT_PLAN_FAILED` | warn | `--moveit` and a `/move_action` goal was aborted in the last 30 s |
 | `TRACKING_ERROR` | warn | trajectory controller error above 0.05 rad for 3 s |
@@ -93,9 +97,11 @@ ERROR [TRAJ_STALLED] a trajectory goal has been active for 10s but the joints mo
 | `LOG_ROBOT_STATE_STALE` | warn | `move_group` logged that it gets no fresh joint state |
 | `LOG_TOLERANCE_VIOLATED` / `LOG_EXEC_ABORTED` | warn | a trajectory controller logged a path or goal tolerance violation, or `move_group` logged an aborted or rejected execution |
 
-How the new checks work, and what they cannot see:
+Since 0.6.4, dropped `/joint_states` messages no longer raise `NOISY_JOINTS` on a healthy moving arm, and a continuous joint flipping between +pi and -pi no longer counts as motion.
 
-- **`NOISY_JOINTS`** takes the fourth difference of each arm joint's positions (white noise of sigma s gives a standard deviation of about 8.4 s; smooth motion cancels out, even a fast sine). It treats samples as evenly spaced, so heavy timing jitter at high joint speed can raise the estimate, and it stays silent below 20 Hz. A sudden step in the data (for example a stream that was delayed catching up) shows up as one report. Tune with `--noise-rad`.
+How some checks work, and what they cannot see:
+
+- **`NOISY_JOINTS`** takes the fourth difference of each arm joint's positions (white noise of sigma s gives a standard deviation of about 8.4 s; smooth motion cancels out, even a fast sine). It treats samples as evenly spaced (groups that span a gap above 1.5 times the median interval are skipped), so heavy timing jitter at high joint speed can raise the estimate, and it stays silent below 20 Hz. A sudden step in the data (for example a stream that was delayed catching up) shows up as one report. Tune with `--noise-rad`.
 - **`STREAM_LAG`** compares a message's header stamp with the time it arrives, using the median of the last 2 s. When the stamps are simulation time, run armdoc with `--ros-args -p use_sim_time:=true`, otherwise the two clocks differ by years and the check stays silent on purpose. A source that restamps old data is invisible to it. Tune with `--lag-max`.
 - **`MOVEIT_PLAN_FAILED`** counts goals that went to ABORTED on `/move_action/_action/status` after armdoc attached; goals that finished before that are history, judged by the goal's own timestamp. It cannot tell you why planning failed, only that it did.
 - **`NO_PLANNING_SCENE`** looks for a publisher on `/monitored_planning_scene` or a `/get_planning_scene` service rather than waiting for a message, because MoveIt publishes the scene only when it changes.
@@ -185,7 +191,7 @@ Besides UR3 and UR5e in Gazebo, armdoc was run (through armchaos) against FANUC 
 
 ## Limits
 
-- Verified on Humble against live Gazebo sims of a UR3 and a UR5e (ros2_control, `arm_controller`; the UR3 also with `gripper_controller`): healthy, a deactivated controller and a paused sim gave the expected verdicts on both. Both are Universal Robots arms in simulation; no real robot and no non-UR arm has been tested yet. Controller state topics assume `<controller>/state` (`JointTrajectoryControllerState`).
+- Verified on Humble against live Gazebo sims of a UR3 and a UR5e (ros2_control, `arm_controller`; the UR3 also with `gripper_controller`): healthy, a deactivated controller and a paused sim gave the expected verdicts on both. Both are Universal Robots arms in simulation; no real robot has been tested. The non-UR arms (FANUC, Franka Panda) were run only on mock hardware, see [Checked on other arms](#checked-on-other-arms). Controller state topics assume `<controller>/state` (`JointTrajectoryControllerState`).
 - The Docker image and demo were built and run on Docker 29 with `ros:humble`; the GitHub Actions workflow itself has not been seen running.
 - One arm per run; use `--ns` for each.
 - Text or `--json` output; `/diagnostics` only with `--diagnostics`.

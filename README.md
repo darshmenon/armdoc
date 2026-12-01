@@ -189,6 +189,10 @@ It covers `JOINT_STATES_NONE`/`STALE`, `JOINT_NAN`, `LIMIT_POS`, `NEAR_LIMIT`, `
 
 Besides UR3 and UR5e in Gazebo, armdoc was run (through armchaos) against FANUC (6 joints) and Franka Panda (7 joints, separate gripper controller) on the real ros2_control controller manager with mock hardware: every injected fault was named by the right code. The Fanuc URDF has no effort limit, so `EFFORT_SAT` cannot fire there. Not a real arm; see armchaos `docs/e2e_fanuc_ros2_control.txt` and `docs/e2e_panda_ros2_control.txt`.
 
+## Tested with
+
+UR3_ROS2_PICK_AND_PLACE (simulation only, 2026-11): on two real arm stalls from that project's traced reruns, `TRACKING_ERROR` held through both stall windows and `TRAJ_STALLED` fired in 1 of the 2. It also raised short `TRACKING_ERROR` blips (about 1 s) outside stalls, including a run with no stall, and it did not catch a topple that the pick-and-place counted as success (not a controller fault). No crashes.
+
 ## Limits
 
 - Verified on Humble against live Gazebo sims of a UR3 and a UR5e (ros2_control, `arm_controller`; the UR3 also with `gripper_controller`): healthy, a deactivated controller and a paused sim gave the expected verdicts on both. Both are Universal Robots arms in simulation; no real robot has been tested. The non-UR arms (FANUC, Franka Panda) were run only on mock hardware, see [Checked on other arms](#checked-on-other-arms). Controller state topics assume `<controller>/state` (`JointTrajectoryControllerState`).

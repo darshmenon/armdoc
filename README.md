@@ -89,6 +89,7 @@ ros2 run armdoc armdoc --diagnostics        # also publish findings to /diagnost
 | `MOVEIT_PLAN_FAILED` | warn | `--moveit` and a `/move_action` goal was aborted in the last 30 s |
 | `TRACKING_ERROR` | warn | trajectory controller error above 0.05 rad for 3 s |
 | `TRAJ_STALLED` | error | a `follow_joint_trajectory` goal is executing but the joints are not moving |
+| `STALL_THEN_SUCCEEDED` | warn / error | a goal ended SUCCEEDED but tracking error was above 1.0 rad for at least 0.5 s (error if over 25% of the goal). The 1.0 rad starting value comes from 2 stalls in 45 UR3 traces, not enough data to call it tuned; on the same 45 UR3 simulation traces it fired on both stalls (WARN) and on none of the 42 clean runs that ended SUCCESS; two stalls is too few to quote a rate, and each trial window was treated as one goal |
 | `NOISY_JOINTS` | warn | position jitter above 0.002 rad (estimated over 1 s, at 20 Hz or faster): encoder or driver noise |
 | `STREAM_LAG` | warn | `/joint_states` arrive more than 0.5 s after their header stamp, so the controller and planner see old data |
 | `GOAL_ABORTS` | warn | 3 or more trajectory goals aborted or cancelled within 30 s |
@@ -115,7 +116,7 @@ Limits come from `/robot_description`, and are checked only for joints that arm 
 A 50 Hz `/joint_states` is normal on one arm and a sign of trouble on another. Record normal once, then get warned on drift:
 
 ```bash
-armdoc --learn 60 --baseline-file my_arm.json        # on a healthy arm: writes the normal /joint_states rate
+armdoc --learn 60 --baseline-file my_arm.json        # on a healthy arm: writes the normal /joint_states rate and tracking error
 armdoc --baseline --baseline-file my_arm.json        # later: RATE_DROP / RATE_SPIKE below half or above double normal
 ```
 

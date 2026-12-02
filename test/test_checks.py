@@ -222,3 +222,41 @@ def test_noise_estimate_keeps_raw_differences_on_a_limited_joint():
     s = State(t0=0.0)
     now = stream_across_wrap(s, False, lambda k, t: 3.1415 if k % 3 == 0 else -3.1415)
     assert estimate_noise(s, now, Config())["j0"] > 1.0
+
+
+def _goal(err_at, dur=10.0, hz=20):
+    return [(i / hz, err_at(i / hz)) for i in range(int(dur * hz))]
+
+
+def test_stall_then_succeeded_clean_goal_is_quiet():
+    from armdoc.core import stall_then_succeeded
+    assert stall_then_succeeded(_goal(lambda t: 0.3), 0.0, 10.0) is None          # normal UR3-scale error stays under 1 rad
+
+
+def test_stall_then_succeeded_warns_on_short_stall_and_errors_on_long():
+    from armdoc.core import ERROR, WARN, stall_then_succeeded
+    short = stall_then_succeeded(_goal(lambda t: 4.0 if 3.0 <= t < 4.0 else 0.1), 0.0, 10.0)
+    assert short and short[0] == WARN
+    long = stall_then_succeeded(_goal(lambda t: 4.0 if 3.0 <= t < 7.0 else 0.1), 0.0, 10.0)
+    assert long and long[0] == ERROR
+
+
+def test_stall_then_succeeded_ignores_blip_and_tail():
+    from armdoc.core import stall_then_succeeded
+    assert stall_then_succeeded(_goal(lambda t: 3.0 if 2.0 <= t < 2.3 else 0.1), 0.0, 10.0) is None   # under 0.5 s
+    assert stall_then_succeeded(_goal(lambda t: 3.0 if t >= 9.85 else 0.1), 0.0, 10.0) is None        # settling after the last point
+
+
+def test_stall_then_succeeded_degenerate_input():
+    from armdoc.core import stall_then_succeeded
+    assert stall_then_succeeded([], 0.0, 10.0) is None
+    assert stall_then_succeeded([(1.0, 5.0)], 0.0, 10.0) is None
+    assert stall_then_succeeded(_goal(lambda t: float('nan')), 0.0, 10.0) is None
+
+
+def test_stall_event_is_reported_then_expires():
+    s = State(t0=0.0)
+    s.stall_events.append((5.0, "WARN", "x"))
+    assert "STALL_THEN_SUCCEEDED" in codes(evaluate(s, 6.0, Config(grace=1000)))
+    assert "STALL_THEN_SUCCEEDED" not in codes(evaluate(s, 40.0, Config(grace=1000)))
+    assert "STALL_THEN_SUCCEEDED" in HINTS

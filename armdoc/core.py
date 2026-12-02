@@ -73,6 +73,11 @@ class Config:
     lag_window: float = 2.0
     moveit_abort_count: int = 1   # aborted /move_action goals inside moveit_window that raise MOVEIT_PLAN_FAILED
     moveit_window: float = 30.0
+    stall_err: float = 1.0        # rad of tracking error that counts as a stall inside a goal (starting value, see README)
+    stall_min_time: float = 0.5   # s above stall_err for a WARN
+    stall_frac: float = 0.25      # fraction of the goal's duration above stall_err for an ERROR
+    stall_tail: float = 0.2       # s at the end of the goal ignored (the error settles after the last point)
+    stall_report_window: float = 30.0
 
 
 @dataclass
@@ -86,6 +91,9 @@ class State:
     cm_missing: bool = False
     track: dict = field(default_factory=dict)         # controller -> (t, max abs error)
     track_bad_since: dict = field(default_factory=dict)
+    err_hist: deque = field(default_factory=lambda: deque(maxlen=20000))   # every tracking-error sample, for --learn
+    goal_err: list = field(default_factory=list)      # (t, max abs error) samples while a goal is executing
+    stall_events: list = field(default_factory=list)  # (time reported, level, message) from goals that ended SUCCEEDED
     moveit_nodes: bool = None                         # None = not asked to check
     goal_active_since: float = None
     pos_hist: deque = field(default_factory=lambda: deque(maxlen=4000))
@@ -233,6 +241,31 @@ def looks_like_gripper(name):
     return "gripper" in n or "finger" in n
 
 
+def stall_then_succeeded(samples, t_start, t_end, c=Config()):
+    """Did a goal that ended SUCCEEDED spend a long time far off its trajectory?
+
+    `samples` is [(t, max abs tracking error in rad)] taken while the goal ran, `t_start`/`t_end` its bounds, all on one
+    clock (use sim time in simulation). Samples in the last `stall_tail` seconds are ignored. Each sample holds its error
+    until the next one. Returns None, or (level, message): WARN when the error stayed above `stall_err` for at least
+    `stall_min_time`, ERROR when that was more than `stall_frac` of the goal's duration.
+    """
+    end = t_end - c.stall_tail
+    dur = t_end - t_start
+    pts = sorted(p for p in samples if t_start <= p[0] <= end and math.isfinite(p[1]))
+    if dur <= 0 or len(pts) < 2:
+        return None
+    over, peak = 0.0, 0.0
+    for (t, e), (t2, _) in zip(pts, pts[1:] + [(end, 0.0)]):
+        peak = max(peak, e)
+        if e > c.stall_err:
+            over += max(0.0, min(t2, end) - t)
+    if over < c.stall_min_time:
+        return None
+    level = ERROR if over > c.stall_frac * dur else WARN
+    return level, (f"a goal reported SUCCEEDED but its tracking error was above {c.stall_err:g} rad for {over:.1f}s of "
+                   f"{dur:.1f}s (peak {peak:.2f} rad): the joints stalled and the result hides it")
+
+
 def update_arm_joints(previous, claimed):
     """Joints to check after a controller poll. An inactive controller claims no interfaces, so an empty `claimed`
     keeps the last known set instead of widening the checks to every joint (which would judge gripper fingers resting
@@ -358,6 +391,10 @@ def evaluate(s, now, c=Config()):
             f.append(Finding(ERROR, "TRAJ_STALLED", f"a trajectory goal has been active for "
                              f"{now - s.goal_active_since:.0f}s but the joints moved {mv:.4f} rad"))
 
+    s.stall_events[:] = [e for e in s.stall_events if now - e[0] <= c.stall_report_window]
+    for _, lv, msg in s.stall_events:
+        f.append(Finding(lv, "STALL_THEN_SUCCEEDED", msg))
+
     while s.aborts and now - s.aborts[0] > c.abort_window:
         s.aborts.popleft()
     if len(s.aborts) >= c.abort_count:
@@ -391,6 +428,7 @@ HINTS = {
     "NO_TRAJ_ACTION": "the controller is active but did not create its action server: check its action_monitor / allow_partial_joints params and its log",
     "MOVEIT_CTRL_MISMATCH": "make controller_names in moveit_controllers.yaml match `ros2 control list_controllers` exactly",
     "TRACKING_ERROR": "raise controller gains, check for collisions, or slow the path",
+    "STALL_THEN_SUCCEEDED": "the action result cannot be trusted here: check the goal tolerances (goal_time, stopped_velocity) and whether the arm hit something",
     "TRAJ_STALLED": "the controller accepted the goal but the joints do not move; check hardware or sim and the goal tolerances",
     "NOISY_JOINTS": "check the encoder cable and driver; if the arm is fine, raise --noise-rad or filter the joint states",
     "STREAM_LAG": "the driver or network is delaying joint states; check the CPU load, the DDS settings and the clock (use_sim_time)",

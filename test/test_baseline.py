@@ -28,3 +28,18 @@ def test_load_rejects_bad_files_with_a_readable_error(tmp_path):
     good = tmp_path / 'good.json'
     bl.save({'a': {'hz': 10.0, 'jitter': 0.0, 'n': 5}}, str(good))
     assert bl.load(str(good))['a']['hz'] == 10.0
+
+
+def test_learn_tracking_limit_and_roundtrip(tmp_path):
+    from armdoc import baseline as bl
+    errs = [0.1 + 0.5 * (i % 50) / 50 for i in range(500)]       # normal moves up to about 0.6 rad
+    t = bl.learn_tracking(errs)
+    assert 0.55 < t['p99'] <= 0.6 and abs(t['limit'] - 1.5 * t['p99']) < 1e-3
+    assert bl.learn_tracking([0.1] * 10) is None                   # too few samples
+    assert bl.learn_tracking([float('nan')] * 100) is None
+    p = tmp_path / 'b.json'
+    bl.save({}, str(p), t)
+    assert bl.load_tracking(str(p)) == t['limit']
+    bl.save({}, str(p))
+    assert bl.load_tracking(str(p)) is None
+    assert bl.load_tracking(str(tmp_path / 'missing.json')) is None

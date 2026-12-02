@@ -19,10 +19,10 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 
 from armdoc.record import Recorder
-from armdoc.core import (Config, State, evaluate, feed_joints, feed_log, log_from, format_findings, is_arm_controller, parse_limits,
+from armdoc.core import (Config, State, stall_then_succeeded, evaluate, feed_joints, feed_log, log_from, format_findings, is_arm_controller, parse_limits,
                          update_arm_joints, verdict_line)
 
-EXECUTING, ABORTED, CANCELED = 2, 6, 5
+EXECUTING, SUCCEEDED, ABORTED, CANCELED = 2, 4, 6, 5
 
 
 class ArmDoc(Node):
@@ -101,6 +101,11 @@ class ArmDoc(Node):
             if g.status == EXECUTING:
                 active = active or motion
             changed = self.seen_goals.get(gid) != g.status
+            if changed and not moveit and g.status == SUCCEEDED and self.seen_goals.get(gid) == EXECUTING \
+                    and self.s.goal_err:
+                res = stall_then_succeeded(self.s.goal_err, self.s.goal_err[0][0], now, self.cfg)
+                if res:
+                    self.s.stall_events.append((now, res[0], res[1]))
             # A status list carries recent history. In the first list we saw, a goal that already finished only counts
             # when its stamp says it is brand new (a fast failure); later lists only count real transitions.
             fresh = not first
@@ -116,12 +121,17 @@ class ArmDoc(Node):
         if motion:
             if active and self.s.goal_active_since is None:
                 self.s.goal_active_since = now
+                self.s.goal_err = []
             elif not active:
                 self.s.goal_active_since = None
+                self.s.goal_err = []
 
     def on_state(self, name, m):
         err = max((abs(e) for e in m.error.positions), default=0.0)
         self.s.track[name] = (self.now(), err)
+        self.s.err_hist.append(err)
+        if self.s.goal_active_since is not None:
+            self.s.goal_err.append((self.now(), err))
 
     def poll(self):
         if self.pending is not None and self.pending.done():
@@ -245,6 +255,12 @@ def main(argv=None):
             node.s.baseline = bl.load(a.baseline_file)
         except ValueError as e:
             ap.error(str(e))
+    if a.baseline and a.track_err == ap.get_default("track_err"):
+        from armdoc import baseline as bl
+        lim = bl.load_tracking(a.baseline_file)
+        if lim:
+            node.cfg.track_err = max(lim, node.cfg.track_err)
+            print(f"[armdoc] tracking error limit {node.cfg.track_err:.3f} rad (learned from this arm)")
     if a.expect:
         from armdoc import baseline as bl
         try:
@@ -280,9 +296,11 @@ def main(argv=None):
                 if a.learn:
                     from armdoc import baseline as bl
                     learned = bl.learn({"joint_states": node.s.js_times})
-                    bl.save(learned, a.baseline_file)
+                    tr = bl.learn_tracking(node.s.err_hist)
+                    bl.save(learned, a.baseline_file, tr)
                     print(f"learned {len(learned)} streams -> {a.baseline_file}: " +
-                          ", ".join(f"{k} {v['hz']:g} Hz" for k, v in sorted(learned.items())), flush=True)
+                          ", ".join(f"{k} {v['hz']:g} Hz" for k, v in sorted(learned.items())) +
+                          (f"; normal tracking error p99 {tr['p99']:.3f} rad, limit {tr['limit']:.3f} rad" if tr else ""), flush=True)
                     break
             elif now - last < node.period:
                 continue

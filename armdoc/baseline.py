@@ -80,9 +80,37 @@ def parse_expect(items):
     return out
 
 
-def save(baseline, path):
+TRACK_MIN_SAMPLES = 50  # tracking-error samples needed before a limit is learned
+TRACK_MARGIN = 1.5      # learned limit = this multiple of the 99th percentile of normal error
+
+
+def learn_tracking(errs):
+    """Normal controller tracking error from a healthy run: {'p99', 'limit', 'n'} or None with too few samples.
+    `limit` is TRACK_MARGIN times the 99th percentile, the error above which TRACKING_ERROR should fire on this arm."""
+    errs = sorted(e for e in errs if e == e and e != float('inf'))
+    if len(errs) < TRACK_MIN_SAMPLES:
+        return None
+    p99 = errs[min(len(errs) - 1, int(0.99 * len(errs)))]
+    return {'p99': round(p99, 4), 'limit': round(TRACK_MARGIN * p99, 4), 'n': len(errs)}
+
+
+def save(baseline, path, tracking=None):
+    data = {'version': 1, 'streams': baseline}
+    if tracking:
+        data['tracking'] = tracking
     with open(path, 'w') as f:
-        json.dump({'version': 1, 'streams': baseline}, f, indent=2, sort_keys=True)
+        json.dump(data, f, indent=2, sort_keys=True)
+
+
+def load_tracking(path):
+    """The learned tracking-error limit in rad from a baseline file, or None when the file has none."""
+    try:
+        with open(path) as f:
+            t = json.load(f).get('tracking')
+    except (OSError, ValueError, AttributeError):
+        return None
+    lim = t.get('limit') if isinstance(t, dict) else None
+    return float(lim) if isinstance(lim, (int, float)) and not isinstance(lim, bool) and lim > 0 else None
 
 
 def load(path):

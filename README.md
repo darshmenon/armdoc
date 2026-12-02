@@ -191,7 +191,7 @@ Besides UR3 and UR5e in Gazebo, armdoc was run (through armchaos) against FANUC 
 
 ## Tested with
 
-UR3_ROS2_PICK_AND_PLACE (simulation only, 2026-11): on two real arm stalls from that project's traced reruns, `TRACKING_ERROR` held through both stall windows and `TRAJ_STALLED` fired in 1 of the 2. It also raised short `TRACKING_ERROR` blips (about 1 s) outside stalls, including a run with no stall, and it did not catch a topple that the pick-and-place counted as success (not a controller fault). No crashes.
+UR3_ROS2_PICK_AND_PLACE (simulation only, 2026-11/12), scored on 45 saved stall traces: 2 real stalls (controller error over 1.0 rad) and 43 clean runs. `TRACKING_ERROR` caught both stalls but also fired in 28 of the 43 clean runs, so at its default (0.05 rad for 3 s) it does not separate a stall from normal moves on that data: normal UR3 moves there reach about 0.63 rad of error while the two stalls reached 4.3 and 5.2 rad. Set `--track-err` above your arm's normal error; 1.0 rad would have separated these traces, but two stalls cannot justify a new default. `TRAJ_STALLED` caught 1 of the 2 stalls and fired in none of the 43 clean runs. A topple that the pick-and-place counted as success was not caught (not a controller fault). Two stalls is a tiny sample. armdoc's time axis there is wall seconds since start, not sim time. No crashes.
 
 ## Limits
 

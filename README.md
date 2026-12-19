@@ -200,3 +200,8 @@ UR3_ROS2_PICK_AND_PLACE (simulation only, 2026-11/12), scored on 45 saved stall 
 - The Docker image and demo were built and run on Docker 29 with `ros:humble`; the GitHub Actions workflow itself has not been seen running.
 - One arm per run; use `--ns` for each.
 - Text or `--json` output; `/diagnostics` only with `--diagnostics`.
+
+## Tested on
+
+Only what was actually run (dates are when):
+- 2026-12-20: `python3 -m armdoc.report` on a saved UR3 Gazebo trace (`UR3_ROS2_PICK_AND_PLACE/testing/_out/stall_trace/1.armdoc.jsonl`, 3779 joint samples over 405 s, recorded 2026-11-30, no new run). It read the file and named ERROR `JOINT_STATES_STALE`, `NO_TRAJ_ACTION` and WARN `EFFORT_SAT`, `NEAR_LIMIT`, `NOISY_JOINTS`, `NO_CONTROLLER_MANAGER`, `TRACKING_ERROR`. Not checked against a hand label.

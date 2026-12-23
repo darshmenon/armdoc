@@ -1,4 +1,5 @@
 """ROS-free diagnosis logic for armdoc: turns a snapshot of an arm's state into findings."""
+import json
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -78,6 +79,9 @@ class Config:
     stall_frac: float = 0.25      # fraction of the goal's duration above stall_err for an ERROR
     stall_tail: float = 0.2       # s at the end of the goal ignored (the error settles after the last point)
     stall_report_window: float = 30.0
+    cm_overrun_frac: float = 0.2  # mean controller-manager period error above this fraction of the target period warns
+    cm_window: float = 10.0       # s of periodicity samples used
+    cm_min_samples: int = 3
 
 
 @dataclass
@@ -106,7 +110,22 @@ class State:
     planning_scene: bool = None                       # None = unknown; False = move_group is up but no scene is served
     eff_sat_since: dict = field(default_factory=dict)
     traj_action_pubs: dict = field(default_factory=dict)   # trajectory controller -> publishers on its action status topic
+    cm_periods: deque = field(default_factory=lambda: deque(maxlen=500))   # (time, measured period s, target period s)
     moveit_ctrl_names: list = None                    # controller_names move_group was configured with (None = unknown)
+
+
+JSON_SCHEMA = 1   # bump when a key of the --json finding objects is renamed or removed; adding keys does not bump it
+
+
+def findings_json(findings):
+    """The --json report line: a list of {schema, level, code, msg}. Consumers (armchaos) read `code`."""
+    return json.dumps([{"schema": JSON_SCHEMA, "level": x.level, "code": x.code, "msg": x.msg} for x in findings])
+
+
+def findings_envelope(findings):
+    """The --json-envelope report line: the shared doctor schema (ros2-doctor-tools/docs/json_schema.md)."""
+    from armdoc import _doctor_json as dj
+    return json.dumps(dj.envelope("armdoc", dj.pkg_version("armdoc"), [(x.level, x.code, x.msg) for x in findings]))
 
 
 def _num(v):
@@ -142,6 +161,33 @@ def feed_log(s, msg, now):
         entry = s.logs.setdefault(code, [msg, deque(maxlen=200)])
         entry[0] = msg
         entry[1].append(now)
+
+
+def feed_cm_period(s, now, measured_s, target_s):
+    """Record one controller-manager update-period sample: measured and target period in seconds."""
+    if all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0 for x in (measured_s, target_s)):
+        s.cm_periods.append((now, float(measured_s), float(target_s)))
+
+
+def parse_cm_diagnostic(values):
+    """Pull (measured_s, target_s) out of a controller-manager diagnostic key/value dict, or None.
+    Looks for a key with 'periodicity' and 'mean' (seconds or Hz is decided by the 'hz' suffix) and a 'rate'/'update_rate' key;
+    the exact key names differ between ros2_control releases and are NOT yet checked against a running controller manager."""
+    mean = rate = None
+    unit_hz = False
+    for k, v in values.items():
+        kl = k.lower()
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            continue
+        if "periodicity" in kl and "mean" in kl:
+            mean, unit_hz = x, "hz" in kl
+        elif kl in ("update_rate", "rate", "controller_manager.update_rate"):
+            rate = x
+    if mean is None or rate is None or rate <= 0 or mean <= 0:
+        return None
+    return (1.0 / mean if unit_hz else mean), 1.0 / rate
 
 
 def feed_joints(s, now, names, pos, vel, eff, lag=None):
@@ -391,6 +437,13 @@ def evaluate(s, now, c=Config()):
             f.append(Finding(ERROR, "TRAJ_STALLED", f"a trajectory goal has been active for "
                              f"{now - s.goal_active_since:.0f}s but the joints moved {mv:.4f} rad"))
 
+    recent = [(t, m, tg) for t, m, tg in s.cm_periods if now - t <= c.cm_window]
+    if len(recent) >= c.cm_min_samples:
+        err = sum(abs(m - tg) / tg for _, m, tg in recent) / len(recent)
+        if err > c.cm_overrun_frac:
+            f.append(Finding(WARN, "CM_OVERRUN", f"controller manager update period is off by {err * 100:.0f}% on average "
+                             f"over {len(recent)} samples (target {recent[-1][2]:.4f}s, last measured {recent[-1][1]:.4f}s)"))
+
     s.stall_events[:] = [e for e in s.stall_events if now - e[0] <= c.stall_report_window]
     for _, lv, msg in s.stall_events:
         f.append(Finding(lv, "STALL_THEN_SUCCEEDED", msg))
@@ -434,6 +487,7 @@ HINTS = {
     "STREAM_LAG": "the driver or network is delaying joint states; check the CPU load, the DDS settings and the clock (use_sim_time)",
     "MOVEIT_PLAN_FAILED": "ros2 topic echo /move_action/_action/status, then check the start state, limits and collisions in the planning scene",
     "NO_PLANNING_SCENE": "check that move_group loaded its planning scene monitor (publish_planning_scene, robot_description_semantic)",
+    "CM_OVERRUN": "the control loop misses its period: reduce CPU load, lower update_rate, or use a real-time kernel and priority for ros2_control_node",
     "GOAL_ABORTS": "check joint limits, collisions and goal_time / path tolerances in the controller config",
 }
 

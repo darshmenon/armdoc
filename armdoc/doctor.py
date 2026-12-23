@@ -9,6 +9,7 @@ import rclpy
 from action_msgs.msg import GoalStatusArray
 from control_msgs.msg import JointTrajectoryControllerState
 from controller_manager_msgs.srv import ListControllers
+from diagnostic_msgs.msg import DiagnosticArray
 from rcl_interfaces.msg import Log
 from rcl_interfaces.srv import GetParameters
 from rclpy.executors import ExternalShutdownException
@@ -19,7 +20,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 
 from armdoc.record import Recorder
-from armdoc.core import (Config, State, stall_then_succeeded, evaluate, feed_joints, feed_log, log_from, format_findings, is_arm_controller, parse_limits,
+from armdoc.core import (Config, findings_envelope, findings_json, State, stall_then_succeeded, evaluate, feed_cm_period, feed_joints, feed_log, log_from, format_findings, is_arm_controller, parse_limits,
                          update_arm_joints, verdict_line)
 
 EXECUTING, SUCCEEDED, ABORTED, CANCELED = 2, 4, 6, 5
@@ -56,10 +57,19 @@ class ArmDoc(Node):
         if self.moveit:
             self.watch_status(f"{self.ns}/move_action/_action/status", False, moveit=True)
         self.create_subscription(Log, "/rosout", self.on_rosout, QoSProfile(depth=200))
+        self.create_subscription(DiagnosticArray, "/diagnostics", self.on_diag, 10)   # controller manager periodicity (CM_OVERRUN)
         self.create_timer(1.0, self.poll)
 
     def now(self):
         return time.monotonic()
+
+    def on_diag(self, m):
+        from armdoc.core import parse_cm_diagnostic
+        for st in m.status:
+            if "controller_manager" in st.name.lower():
+                r = parse_cm_diagnostic({kv.key: kv.value for kv in st.values})
+                if r:
+                    feed_cm_period(self.s, self.now(), *r)
 
     def on_rosout(self, m):
         if m.level >= 30 and log_from(m.name):
@@ -220,6 +230,8 @@ def main(argv=None):
     ap.add_argument("--moveit", action="store_true", help="also require a running move_group")
     ap.add_argument("--once", type=float, metavar="SECONDS", help="watch this long, print one report, exit 1 on ERROR")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--json-envelope", action="store_true",
+                    help="print the shared doctor JSON object (schema_version, tool, status, exit_code, findings) instead of the --json list")
     ap.add_argument("--hints", action="store_true", help="print a suggested next step under each finding")
     ap.add_argument("--ready", nargs="?", type=float, const=10.0, default=None, metavar="SECS",
                     help="pre-flight: watch SECS (default 10), print hints and a READY / NOT READY verdict; "
@@ -306,8 +318,10 @@ def main(argv=None):
                 continue
             last = now
             f = node.report()
-            if a.json:
-                print(json.dumps([x.__dict__ for x in f]), flush=True)
+            if a.json_envelope:
+                print(findings_envelope(f), flush=True)
+            elif a.json:
+                print(findings_json(f), flush=True)
             else:
                 print(format_findings(f, node.hints), flush=True)
                 if a.ready is not None:

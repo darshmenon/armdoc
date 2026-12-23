@@ -205,3 +205,18 @@ UR3_ROS2_PICK_AND_PLACE (simulation only, 2026-11/12), scored on 45 saved stall 
 
 Only what was actually run (dates are when):
 - 2026-12-20: `python3 -m armdoc.report` on a saved UR3 Gazebo trace (`UR3_ROS2_PICK_AND_PLACE/testing/_out/stall_trace/1.armdoc.jsonl`, 3779 joint samples over 405 s, recorded 2026-11-30, no new run). It read the file and named ERROR `JOINT_STATES_STALE`, `NO_TRAJ_ACTION` and WARN `EFFORT_SAT`, `NEAR_LIMIT`, `NOISY_JOINTS`, `NO_CONTROLLER_MANAGER`, `TRACKING_ERROR`. Not checked against a hand label.
+
+## Works well with
+
+| Repo | How |
+|---|---|
+| [UR3_ROS2_PICK_AND_PLACE](https://github.com/darshmenon/UR3_ROS2_PICK_AND_PLACE) | an arm stack to run it next to |
+| [armchaos](https://github.com/darshmenon/armchaos) | break things, then see if armdoc names the cause |
+| [ros2-doctor-bench](https://github.com/darshmenon/ros2-doctor-bench) | scores armdoc on fault scenarios |
+| [ros2_doctor_mcp](https://github.com/darshmenon/ros2_doctor_mcp) | run armdoc from an AI assistant |
+| [graspdoc](https://github.com/darshmenon/graspdoc) | uses or checks this repo |
+| [mobile_manip_doctor](https://github.com/darshmenon/mobile_manip_doctor) | uses or checks this repo |
+| [franka_ros2_robotics](https://github.com/darshmenon/franka_ros2_robotics) | uses or checks this repo |
+| [unified_manip_ros2](https://github.com/darshmenon/unified_manip_ros2) | uses or checks this repo |
+
+More robotics tools and stacks: [github.com/darshmenon](https://github.com/darshmenon?tab=repositories). If this helps you, a star on the repos you use is appreciated.

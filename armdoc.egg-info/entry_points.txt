@@ -1,0 +1,3 @@
+[console_scripts]
+armdoc = armdoc.cli:main
+

@@ -307,3 +307,35 @@ def test_parse_limits_ignores_non_numeric_attributes():
     urdf = '<robot><joint name="a" type="revolute"><limit lower="${-pi}" upper="1" velocity="2" effort=""/></joint></robot>'
     lim = parse_limits(urdf)["a"]
     assert lim["lower"] is None and lim["upper"] == 1.0 and lim["velocity"] == 2.0 and lim["effort"] is None
+
+
+def test_findings_json_has_schema_and_code():
+    import json
+    from armdoc.core import JSON_SCHEMA, findings_json
+    out = json.loads(findings_json([Finding("ERROR", "JOINT_STATES_STALE", "x")]))
+    assert out == [{"schema": JSON_SCHEMA, "level": "ERROR", "code": "JOINT_STATES_STALE", "msg": "x"}]
+
+
+def test_cm_overrun_fires_on_late_periods_only():
+    from armdoc.core import feed_cm_period, parse_cm_diagnostic
+    s = State(t0=0.0)
+    for i in range(5):
+        feed_cm_period(s, 10 + i, 0.0125, 0.01)           # 25% late
+    assert "CM_OVERRUN" in codes(evaluate(s, 15.0, Config()))
+    s2 = State(t0=0.0)
+    for i in range(5):
+        feed_cm_period(s2, 10 + i, 0.0101, 0.01)
+    assert "CM_OVERRUN" not in codes(evaluate(s2, 15.0, Config()))
+    assert parse_cm_diagnostic({"periodicity.mean": "0.0125", "update_rate": "100"}) == (0.0125, 0.01)
+    assert parse_cm_diagnostic({"x": "1"}) is None
+
+
+def test_findings_envelope_follows_shared_schema():
+    import json
+    from armdoc.core import findings_envelope
+    out = json.loads(findings_envelope([Finding("ERROR", "JOINT_STATES_STALE", "x"), Finding("WARN", "W", "y"), Finding("OK", "O", "z")]))
+    assert out["schema_version"] == 1 and out["tool"] == "armdoc" and out["status"] == "error" and out["exit_code"] == 1
+    assert [(f["code"], f["severity"], f["message"], f["evidence"]) for f in out["findings"]] == [
+        ("JOINT_STATES_STALE", "error", "x", {}), ("W", "warn", "y", {}), ("O", "info", "z", {})]
+    ok = json.loads(findings_envelope([Finding("OK", "O", "z")]))
+    assert ok["status"] == "ok" and ok["exit_code"] == 0

@@ -26,6 +26,12 @@ Use the Python interpreter that ROS's Python library (`rclpy`) was built for, us
 
 Part of [ros2-doctor-tools](https://github.com/darshmenon/ros2-doctor-tools), an index of my ROS 2 diagnosis, fault injection and evaluation tools.
 
+## Guides
+
+Longer write-ups on [RoboCloud Hub](https://robocloud-dashboard.vercel.app):
+
+- [Debugging a robot arm](https://robocloud-dashboard.vercel.app/learn/blog/robot-arm-debugging-armdoc-armchaos-reachlens-forcetrace)
+
 ## Quick start
 
 ```bash
